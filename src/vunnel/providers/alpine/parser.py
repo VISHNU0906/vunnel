@@ -34,6 +34,11 @@ requests_timeout = 125
 driver_workspace = None
 ignore_links = {"last-update", "license.txt"}
 
+# a secfix or rejection token is only treated as a CVE when it starts with a
+# CVE id (year and sequence number). Alpine also writes placeholders such as
+# "CVE-????-?????" and typos such as "CVE-46838", which are not CVE ids.
+_CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,}")
+
 
 class SecdbLandingParser(HTMLParser):
     _valid_link_ = re.compile(r"[^\.+]")  # match anything that doesn't start with one or more '.'
@@ -241,7 +246,7 @@ class Parser:
             rejected_pairs = set()
             for pkg_name, cve_ids in self.rejections.get(dbtype).items():
                 for cve_id in cve_ids:
-                    if re.match("^CVE-.*", cve_id):
+                    if _CVE_ID_RE.match(cve_id):
                         rejected_pairs.add((pkg_name, cve_id))
 
             if data["packages"]:
@@ -259,7 +264,7 @@ class Parser:
                                         vids.append(newvid)
 
                         for vid in vids:
-                            if not re.match("^CVE-.*", vid):
+                            if not _CVE_ID_RE.match(vid):
                                 # skip non-CVE records
                                 continue
 
@@ -320,7 +325,7 @@ class Parser:
         rejections = self.rejections.get(dbtype)
         for pkg, cve_ids in rejections.items():
             for vid in cve_ids:
-                if not re.match("^CVE-.*", vid):
+                if not _CVE_ID_RE.match(vid):
                     continue
 
                 if vid not in vuln_dict:

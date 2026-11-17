@@ -429,3 +429,86 @@ nginx:
         assert len(fixed_in_list) == 1
         assert fixed_in_list[0]["Name"] == "zlib"
         assert fixed_in_list[0]["Version"] == "0"
+
+
+def test_normalize_skips_malformed_cve_ids(tmpdir, auto_fake_fixdate_finder):
+    """Tokens that start with "CVE-" but are not CVE ids are not emitted as vulnerabilities."""
+    ws = workspace.Workspace(tmpdir, "test", create=True)
+    p = Parser(workspace=ws)
+
+    # shapes taken from the Alpine 3.20 secdb feeds and the v3.11 rsync entry
+    secdb_data = {
+        "main": {
+            "distroversion": "v3.20",
+            "packages": [
+                {
+                    "pkg": {
+                        "name": "linux-lts",
+                        "secfixes": {
+                            "6.6.13-r1": ["CVE-46838", "CVE-2023-46838"],
+                        },
+                    },
+                },
+                {
+                    "pkg": {
+                        "name": "tailscale",
+                        "secfixes": {
+                            "1.66.1-r0": ["CVE-????-????? TS-2024-005"],
+                        },
+                    },
+                },
+                {
+                    "pkg": {
+                        "name": "rsync",
+                        "secfixes": {
+                            "3.1.2-r7": ["CVE-2017-17434-1", "CVE-2017-17434-2"],
+                        },
+                    },
+                },
+            ],
+        },
+    }
+
+    vuln_records = p._normalize("3.20", secdb_data)
+
+    assert "CVE-46838" not in vuln_records
+    assert "CVE-????-?????" not in vuln_records
+    assert "TS-2024-005" not in vuln_records
+
+    # a valid CVE id next to a malformed one keeps its fix
+    fixed_in = vuln_records["CVE-2023-46838"]["Vulnerability"]["FixedIn"]
+    assert [(f["Name"], f["Version"]) for f in fixed_in] == [("linux-lts", "6.6.13-r1")]
+
+    # ids that start with a full CVE id are kept as they are today
+    assert "CVE-2017-17434-1" in vuln_records
+    assert "CVE-2017-17434-2" in vuln_records
+
+    assert sorted(vuln_records) == ["CVE-2017-17434-1", "CVE-2017-17434-2", "CVE-2023-46838"]
+
+
+def test_normalize_skips_malformed_cve_id_rejections(tmpdir, auto_fake_fixdate_finder):
+    """Malformed CVE-like tokens in security-rejections are neither emitted nor used to drop secfixes."""
+    ws = workspace.Workspace(tmpdir, "test", create=True)
+    p = Parser(workspace=ws)
+
+    rejections_dir = os.path.join(ws.input_path, "security-rejections")
+    os.makedirs(rejections_dir, exist_ok=True)
+    with open(os.path.join(rejections_dir, "main.yaml"), "w") as fp:
+        fp.write(
+            """xen:
+  - CVE-????-?????
+  - CVE-2021-28687
+""",
+        )
+
+    secdb_data = {
+        "main": {
+            "distroversion": "v3.15",
+            "packages": [],
+        },
+    }
+
+    vuln_records = p._normalize("3.15", secdb_data)
+
+    assert sorted(vuln_records) == ["CVE-2021-28687"]
+    assert vuln_records["CVE-2021-28687"]["Vulnerability"]["FixedIn"][0]["Version"] == "0"
